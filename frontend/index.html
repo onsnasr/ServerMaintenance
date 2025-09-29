@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Server Login</title>
+  <style>
+    body {
+      margin: 0;
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: radial-gradient(circle at top, #0f2027, #203a43, #2c5364);
+      font-family: 'Segoe UI', sans-serif;
+      color: #fff;
+    }
+
+    .login-card {
+      width: 360px;
+      padding: 2.5rem;
+      border-radius: 15px;
+      background: rgba(20, 20, 20, 0.8);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 0 20px rgba(0,255,255,0.4);
+      text-align: center;
+      animation: neonPop 1s ease-out;
+    }
+
+    .login-card h1 {
+      margin-bottom: 1rem;
+      font-size: 2rem;
+      color: cyan;
+      text-shadow: 0 0 8px cyan;
+    }
+
+    .form-group {
+      margin-bottom: 1rem;
+      text-align: left;
+    }
+
+    .form-group input {
+      width: 100%;
+      padding: 0.9rem;
+      border: 1px solid cyan;
+      border-radius: 8px;
+      background: transparent;
+      color: #fff;
+      font-size: 1rem;
+      outline: none;
+      transition: 0.3s;
+    }
+    .form-group input:focus {
+      box-shadow: 0 0 12px cyan;
+    }
+
+    button {
+      width: 100%;
+      padding: 0.9rem;
+      border: none;
+      border-radius: 8px;
+      background: cyan;
+      color: #000;
+      font-size: 1rem;
+      font-weight: bold;
+      cursor: pointer;
+      transition: 0.3s;
+    }
+    button:hover {
+      background: #00e6e6;
+      box-shadow: 0 0 15px cyan;
+    }
+
+    @keyframes neonPop {
+      from { opacity: 0; transform: scale(0.9); }
+      to { opacity: 1; transform: scale(1); }
+    }
+  </style>
+</head>
+<body>
+  <div class="login-card">
+    <h1>🔒 Secure Access</h1>
+    <form id="loginForm">
+      <div class="form-group">
+        <input type="text" id="serverIP" placeholder="Server IP" required>
+      </div>
+      <div class="form-group">
+        <input type="text" id="username" placeholder="Username" required>
+      </div>
+      <div class="form-group">
+        <input type="password" id="password" placeholder="Password" required>
+      </div>
+      <button type="submit">Login</button>
+    </form>
+  </div>
+
+  <script>
+    const loginForm = document.getElementById('loginForm');
+
+    loginForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+
+      // Grab values
+      const serverIP = document.getElementById('serverIP').value;
+      const username = document.getElementById('username').value;
+      const password = document.getElementById('password').value;
+
+      // Simple validation
+      if(!serverIP || !username || !password){
+        alert("All fields are required!");
+        return;
+      }
+
+      // Store server IP for main.html fetch
+      localStorage.setItem('serverIP', serverIP);
+
+      // Redirect to main.html
+      window.location.href = "main.html";
+    });
+  </script>
+</body>
+</html>
