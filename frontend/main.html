@@ -3,24 +3,30 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Pro Server Dashboard</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<title>Server RUL Dashboard</title>
+<script src="vendor/chart.umd.min.js"></script>
 <style>
   body { margin:0; font-family: 'Segoe UI', sans-serif; background: radial-gradient(circle at top, #0f2027, #203a43, #2c5364); color: #fff; }
   .container { width: 95%; max-width: 1400px; margin: 20px auto; }
-  header { text-align: center; margin-bottom: 20px; }
-  header h1 { font-size: 2.2rem; color: cyan; text-shadow: 0 0 10px cyan; }
+  header { text-align: center; margin-bottom: 10px; }
+  header h1 { font-size: 2.2rem; color: cyan; text-shadow: 0 0 10px cyan; margin-bottom: 4px; }
+  header p { color: #9fdfe6; font-size: 0.9rem; margin: 0 0 20px; }
 
-  /* RUL Section */
   .rul-section { background: rgba(20,20,20,0.85); padding: 25px; border-radius: 15px; text-align: center; margin-bottom: 30px; box-shadow: 0 0 25px rgba(0,255,255,0.4); }
   .rul-section h2 { font-size:1.4rem; color: cyan; margin-bottom:10px; }
   .rul-value { font-size:3rem; font-weight:bold; margin-bottom:5px; }
   .rul-safe { color:#22c55e; }
   .rul-moderate { color:#facc15; }
   .rul-danger { color:#ef4444; }
-  .rul-expect { font-size:1rem; margin-top:5px; }
+  .rul-meta { font-size:0.95rem; margin-top:8px; color:#cbd5e1; }
+  .rul-actions { margin-top: 14px; }
+  .rul-actions button {
+    background: cyan; color:#000; border:none; border-radius:8px;
+    padding: 0.6rem 1.2rem; font-weight:bold; cursor:pointer;
+  }
+  .rul-actions button:hover { background:#00e6e6; box-shadow:0 0 15px cyan; }
+  .rul-actions button:disabled { opacity: 0.5; cursor: default; }
 
-  /* Metrics Grid */
   .metrics-grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(300px,1fr)); gap:20px; }
   .metric-card { background: rgba(20,20,20,0.85); padding: 20px; border-radius: 15px; box-shadow: 0 0 20px rgba(0,255,255,0.3); text-align: center; }
   .metric-card h3 { color: cyan; margin-bottom: 10px; font-size:1.3rem; text-shadow:0 0 4px cyan;}
@@ -30,142 +36,165 @@
   .danger { color:#ef4444; }
   .metric-status { font-weight:bold; }
   canvas { margin-top:10px; border-radius:10px; }
+
+  .banner {
+    background: rgba(239,68,68,0.15); border: 1px solid #ef4444; color:#fecaca;
+    padding: 12px 16px; border-radius: 10px; margin-bottom: 20px; display:none; text-align:center;
+  }
 </style>
 </head>
 <body>
 <div class="container">
   <header>
-    <h1>🌐 Professional Server Dashboard</h1>
+    <h1>🌐 Server RUL Dashboard</h1>
+    <p>Live host metrics are real (via the API's /metrics/live). The RUL prediction is demoed
+       against real held-out C-MAPSS test engines (via /demo/sample) — see the README for why.</p>
   </header>
 
-  <!-- RUL Section -->
+  <div id="apiBanner" class="banner">Can't reach the API. Is it running? (<code>make serve</code>, or <code>docker compose up</code>)</div>
+
   <div class="rul-section">
     <h2>Predicted Remaining Useful Life</h2>
     <div id="rulValue" class="rul-value rul-moderate">--</div>
-    <canvas id="rulChart" height="100"></canvas>
+    <div id="rulMeta" class="rul-meta"></div>
+    <canvas id="rulChart" height="90"></canvas>
+    <div class="rul-actions">
+      <button id="newSampleBtn">Predict another engine</button>
+    </div>
   </div>
 
-  <!-- Metrics Section -->
   <div class="metrics-grid" id="metricsGrid"></div>
 </div>
 
 <script>
-  // ---------- Test Metrics ----------
-  const serverMetrics = {
-    CPU: {value: 92, unit:'%', safe:50, moderate:80, history:[30,45,55,70,80,85,92]},
-    RAM: {value: 65, unit:'%', safe:50, moderate:80, history:[40,45,50,55,60,62,65]},
-    Temp: {value: 88, unit:'°C', safe:70, moderate:85, history:[60,65,70,75,80,85,88]},
-    Disk: {value: 40, unit:'%', safe:70, moderate:90, history:[30,32,35,36,38,40,40]},
-    Network: {value: 120, unit:'Mbps', safe:200, moderate:400, history:[80,90,100,110,115,120,120]}
+  const API_BASE = window.RUL_API_BASE || "http://127.0.0.1:8000";
+
+  // ---------- Live host metrics (real, via /metrics/live) ----------
+  const metricDefs = {
+    cpu_percent:  { label: "CPU",     unit: "%",    safe: 50,  moderate: 80  },
+    ram_percent:  { label: "RAM",     unit: "%",    safe: 50,  moderate: 80  },
+    disk_percent: { label: "Disk",    unit: "%",    safe: 70,  moderate: 90  },
+    temperature_c:{ label: "Temp",    unit: "°C",   safe: 65,  moderate: 80  },
   };
+  const history = Object.fromEntries(Object.keys(metricDefs).map(k => [k, []]));
+  const charts = {};
+  const HISTORY_LEN = 20;
 
-  function getStatus(metric){
-    if(metric.value <= metric.safe) return 'safe';
-    if(metric.value <= metric.moderate) return 'moderate';
-    return 'danger';
-  }
-
-  // ---------- Inject Metric Cards ----------
   const metricsGrid = document.getElementById("metricsGrid");
-  for(const [key, metric] of Object.entries(serverMetrics)){
-    const status = getStatus(metric);
+  for (const [key, def] of Object.entries(metricDefs)) {
     const card = document.createElement("div");
     card.className = "metric-card";
     card.innerHTML = `
-      <h3>${key}</h3>
-      <div class="metric-value ${status}">${metric.value}${metric.unit}</div>
-      <div class="metric-status ${status}">Status: ${status.toUpperCase()}</div>
-      <canvas id="${key}Chart" height="100"></canvas>
+      <h3>${def.label}</h3>
+      <div class="metric-value moderate" id="${key}Value">--</div>
+      <div class="metric-status" id="${key}Status">Status: --</div>
+      <canvas id="${key}Chart" height="90"></canvas>
     `;
     metricsGrid.appendChild(card);
-  }
-
-  // ---------- Inject Metric Charts ----------
-  for(const [key, metric] of Object.entries(serverMetrics)){
-    const ctx = document.getElementById(key+'Chart').getContext('2d');
-    new Chart(ctx,{
-      type:'line',
-      data:{
-        labels:["T-6","T-5","T-4","T-3","T-2","T-1","Now"],
-        datasets:[{
-          label:key+' History',
-          data: metric.history,
-          borderColor: metric.value>metric.moderate?'#ef4444':metric.value>metric.safe?'#facc15':'#22c55e',
-          backgroundColor: 'rgba(0,255,255,0.2)',
-          fill:true,
-          tension:0.4,
-          pointRadius:4,
-          pointBackgroundColor:'#fff'
-        }]
-      },
-      options:{ responsive:true, plugins:{legend:{display:false}}, scales:{x:{ticks:{color:'cyan'}},y:{ticks:{color:'cyan'}}} }
+    charts[key] = new Chart(document.getElementById(`${key}Chart`).getContext("2d"), {
+      type: "line",
+      data: { labels: [], datasets: [{ data: [], borderColor: "#22c55e", backgroundColor: "rgba(0,255,255,0.2)", fill: true, tension: 0.35, pointRadius: 2 }] },
+      options: { responsive: true, animation: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: "cyan" } }, y: { ticks: { color: "cyan" }, beginAtZero: true } } },
     });
   }
 
-  // ---------- Fetch RUL from API ----------
-  const rulElement = document.getElementById("rulValue");
-  const rulChartCtx = document.getElementById('rulChart').getContext('2d');
+  function statusFor(value, def) {
+    if (value === null || value === undefined) return "moderate";
+    if (value <= def.safe) return "safe";
+    if (value <= def.moderate) return "moderate";
+    return "danger";
+  }
 
-  async function fetchRUL() {
+  function setBanner(show) {
+    document.getElementById("apiBanner").style.display = show ? "block" : "none";
+  }
+
+  async function refreshLiveMetrics() {
     try {
-      // Generate 112 dummy features
-      const dummyFeatures = Array.from({length:112}, (_,i) => i * 0.1);
-
-      // Convert array to object with f1..f112 keys
-      const featureObj = {};
-      dummyFeatures.forEach((v, i) => { featureObj['f'+(i+1)] = v; });
-
-      const response = await fetch("http://127.0.0.1:5000/predict_rul", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(featureObj)
-      });
-
+      const response = await fetch(`${API_BASE}/metrics/live`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
+      setBanner(false);
 
-      if(data.predicted_RUL !== undefined){
-        rulElement.textContent = data.predicted_RUL.toFixed(1) + " cycles";
+      for (const [key, def] of Object.entries(metricDefs)) {
+        const value = data[key];
+        const status = statusFor(value, def);
+        const valueEl = document.getElementById(`${key}Value`);
+        const statusEl = document.getElementById(`${key}Status`);
+        valueEl.textContent = value === null || value === undefined ? "N/A" : `${value.toFixed(1)}${def.unit}`;
+        valueEl.className = `metric-value ${status}`;
+        statusEl.textContent = `Status: ${status.toUpperCase()}`;
+        statusEl.className = `metric-status ${status}`;
 
-        // Update chart
-        new Chart(rulChartCtx,{
-          type:'line',
-          data:{
-            labels:["Day 1","Day 2","Day 3","Day 4","Day 5","Day 6","Day 7"],
-            datasets:[{
-              label:'Predicted RUL',
-              data:[
-                data.predicted_RUL,
-                data.predicted_RUL - 5,
-                data.predicted_RUL - 10,
-                data.predicted_RUL - 12,
-                data.predicted_RUL - 15,
-                data.predicted_RUL - 20,
-                data.predicted_RUL - 25
-              ],
-              borderColor:'magenta',
-              backgroundColor:'rgba(255,0,255,0.2)',
-              tension:0.4,
-              fill:true,
-              pointRadius:5,
-              pointBackgroundColor:'magenta'
-            }]
-          },
-          options:{ responsive:true, plugins:{legend:{labels:{color:'cyan'}}}, scales:{ x:{ticks:{color:'cyan'}}, y:{ticks:{color:'cyan'}}} }
-        });
-
-      } else {
-        rulElement.textContent = "API Error";
-        console.error("API returned error:", data);
+        if (value !== null && value !== undefined) {
+          const h = history[key];
+          h.push(value);
+          if (h.length > HISTORY_LEN) h.shift();
+          const chart = charts[key];
+          chart.data.labels = h.map((_, i) => i === h.length - 1 ? "now" : `T-${h.length - 1 - i}`);
+          chart.data.datasets[0].data = h;
+          chart.data.datasets[0].borderColor = status === "danger" ? "#ef4444" : status === "moderate" ? "#facc15" : "#22c55e";
+          chart.update();
+        }
       }
-
     } catch (err) {
-      rulElement.textContent = "API Error";
-      console.error("Error fetching RUL:", err);
+      console.error("Error fetching live metrics:", err);
+      setBanner(true);
     }
   }
 
-  // Call the function when page loads
-  fetchRUL();
+  // ---------- RUL prediction demo (real feature vectors from /demo/sample) ----------
+  const rulElement = document.getElementById("rulValue");
+  const rulMetaElement = document.getElementById("rulMeta");
+  const rulChart = new Chart(document.getElementById("rulChart").getContext("2d"), {
+    type: "bar",
+    data: { labels: ["Predicted", "Actual"], datasets: [{ data: [0, 0], backgroundColor: ["magenta", "cyan"] }] },
+    options: { responsive: true, animation: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: "cyan" } }, y: { ticks: { color: "cyan" }, beginAtZero: true } } },
+  });
+
+  function rulStatusClass(rul) {
+    if (rul <= 15) return "rul-danger";
+    if (rul <= 40) return "rul-moderate";
+    return "rul-safe";
+  }
+
+  async function predictOnRandomSample() {
+    const button = document.getElementById("newSampleBtn");
+    button.disabled = true;
+    try {
+      const sampleResponse = await fetch(`${API_BASE}/demo/sample`);
+      if (!sampleResponse.ok) throw new Error(`HTTP ${sampleResponse.status}`);
+      const sample = await sampleResponse.json();
+
+      const predictResponse = await fetch(`${API_BASE}/predict_rul`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ features: sample.features }),
+      });
+      if (!predictResponse.ok) throw new Error(`HTTP ${predictResponse.status}`);
+      const prediction = await predictResponse.json();
+      setBanner(false);
+
+      rulElement.textContent = `${prediction.predicted_rul.toFixed(1)} cycles`;
+      rulElement.className = `rul-value ${rulStatusClass(prediction.predicted_rul)}`;
+      rulMetaElement.textContent = `Engine #${sample.engine_id} — true RUL was ${sample.true_rul.toFixed(0)} cycles`;
+
+      rulChart.data.datasets[0].data = [prediction.predicted_rul, sample.true_rul];
+      rulChart.update();
+    } catch (err) {
+      console.error("Error predicting RUL:", err);
+      rulElement.textContent = "API Error";
+      setBanner(true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  document.getElementById("newSampleBtn").addEventListener("click", predictOnRandomSample);
+
+  refreshLiveMetrics();
+  predictOnRandomSample();
+  setInterval(refreshLiveMetrics, 3000);
 </script>
 </body>
 </html>

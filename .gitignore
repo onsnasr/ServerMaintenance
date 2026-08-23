@@ -1,4 +1,22 @@
-venv/
+# Python
 __pycache__/
-*.pkl
-*.log
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Generated data / model artifacts — reproduce with `make train` / `make evaluate`
+data/raw/CMaps/*_clean.csv
+data/raw/CMaps/*_advanced.csv
+processed_dataset.csv
+train_features.npy
+train_target.npy
+models/*.joblib
+models/*.json
+
+# OS
+.DS_Store
